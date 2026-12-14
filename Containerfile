@@ -2,7 +2,7 @@ FROM public.ecr.aws/docker/library/golang:1.27-trixie AS builder
 # Install pebble
 ENV CGO_ENABLED=0
 ARG PEBBLE_REMOTE=
-ARG PEBBLE_CHECKOUT="28b1645b2dbb74bd3838e477d1476dde00980cc4"
+ARG PEBBLE_CHECKOUT="e06fce8a9af1e101bbad86ee22601bdac30377e5"
 WORKDIR /pebble-src
 RUN git clone https://github.com/letsencrypt/pebble.git /pebble-src && \
     if [ "${PEBBLE_REMOTE}" != "" ]; then \
