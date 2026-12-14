@@ -14,7 +14,7 @@ RUN git clone https://github.com/letsencrypt/pebble.git /pebble-src && \
     fi && \
     go build -o /go/bin/pebble ./cmd/pebble
 
-FROM public.ecr.aws/docker/library/python:3.14-slim-bookworm
+FROM public.ecr.aws/docker/library/python:3.15-slim-trixie
 # Install software
 ADD requirements.txt /root/
 RUN pip3 install --no-cache-dir -r /root/requirements.txt
