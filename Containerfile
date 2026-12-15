@@ -1,8 +1,8 @@
-FROM public.ecr.aws/docker/library/golang:1.26-bookworm AS builder
+FROM public.ecr.aws/docker/library/golang:1.27-trixie AS builder
 # Install pebble
 ENV CGO_ENABLED=0
 ARG PEBBLE_REMOTE=
-ARG PEBBLE_CHECKOUT="28b1645b2dbb74bd3838e477d1476dde00980cc4"
+ARG PEBBLE_CHECKOUT="e06fce8a9af1e101bbad86ee22601bdac30377e5"
 WORKDIR /pebble-src
 RUN git clone https://github.com/letsencrypt/pebble.git /pebble-src && \
     if [ "${PEBBLE_REMOTE}" != "" ]; then \
@@ -14,7 +14,7 @@ RUN git clone https://github.com/letsencrypt/pebble.git /pebble-src && \
     fi && \
     go build -o /go/bin/pebble ./cmd/pebble
 
-FROM public.ecr.aws/docker/library/python:3.14-slim-bookworm
+FROM public.ecr.aws/docker/library/python:3.15-slim-trixie
 # Install software
 ADD requirements.txt /root/
 RUN pip3 install --no-cache-dir -r /root/requirements.txt

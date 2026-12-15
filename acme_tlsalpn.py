@@ -15,14 +15,18 @@
 
 from __future__ import annotations
 
-import binascii
+import datetime
+import ipaddress
 import os
 import socket
 import socketserver
 import threading
 
-from OpenSSL import crypto
 from OpenSSL import SSL
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric.types import CertificateIssuerPrivateKeyTypes
 
 
 class _DefaultCertSelection(object):
@@ -230,22 +234,24 @@ class ALPNChallengeServer(object):
             self.thread.start()
 
 
-def gen_ss_cert(key, domains, ips, extensions):
-    cert = crypto.X509()
-    cert.set_serial_number(int(binascii.hexlify(os.urandom(16)), 16))
-    cert.set_version(2)
-    extensions.append(crypto.X509Extension(b"basicConstraints", True, b"CA:TRUE, pathlen:0"))
-    cert.set_issuer(cert.get_subject())
-    sans = []
-    sans.extend([b"DNS:" + d.encode() for d in domains])
-    sans.extend([b"IP:" + d.encode() for d in ips])
-    extensions.append(crypto.X509Extension(b"subjectAltName", critical=False, value=b", ".join(sans)))
-    cert.add_extensions(extensions)
-    cert.gmtime_adj_notBefore(0)
-    cert.gmtime_adj_notAfter(24 * 60 * 60)
-    cert.set_pubkey(key)
-    cert.sign(key, "sha256")
-    return cert
+def gen_ss_cert(key: CertificateIssuerPrivateKeyTypes, domains: list[str], ips: list[str], extensions: list[tuple[x509.ExtensionType, bool]]) -> x509.Certificate:
+    builder = x509.CertificateBuilder()
+    builder = builder.serial_number(x509.random_serial_number())
+    builder = builder.add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+    name = (domains + ips)[0]
+    builder = builder.issuer_name(x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, name)]))
+    builder = builder.subject_name(x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, name)]))
+    sans: list[x509.GeneralName] = []
+    sans.extend(x509.DNSName(d) for d in domains)
+    sans.extend(x509.IPAddress(ipaddress.ip_address(d)) for d in ips)
+    builder = builder.add_extension(x509.SubjectAlternativeName(sans), critical=False)
+    for ext, critical in extensions:
+        builder = builder.add_extension(ext, critical=critical)
+    now = datetime.datetime.now(tz=datetime.timezone.utc)
+    builder = builder.not_valid_before(now)
+    builder = builder.not_valid_after(now + datetime.timedelta(days=1))
+    builder = builder.public_key(key.public_key())
+    return builder.sign(private_key=key, algorithm=hashes.SHA256())
 
 
 __all__ = ['ALPNChallengeServer', 'gen_ss_cert']
