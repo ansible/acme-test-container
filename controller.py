@@ -40,6 +40,11 @@ from OpenSSL import crypto
 from dns_server import DNSServer
 from ocsp import get_ocsp_response
 
+from cryptography import x509
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
+from cryptography.hazmat.primitives.asymmetric.types import CertificateIssuerPrivateKeyTypes
+from cryptography.hazmat.primitives.asymmetric.rsa import generate_private_key
+
 
 app = Flask(__name__)
 app.config['LOGGER_HANDLER_POLICY'] = 'always'
@@ -128,8 +133,8 @@ def dns_challenge(record):
 tls_alpn_server = ALPNChallengeServer(port=5001, log_callback=log)
 
 
-def _get_alpn_key_cert_from_der_value(domain, identifier, data):
-    der_value = b"DER:0420" + codecs.encode(base64.standard_b64decode(data), 'hex')
+def _get_alpn_key_cert_from_der_value(domain: str, identifier: str, data: bytes) -> tuple[CertificateIssuerPrivateKeyTypes, x509.Certificate]:
+    der_value = b"\x04\x20" + base64.standard_b64decode(data)
     domains = []
     ips = []
     if identifier.upper().startswith('DNS:'):
@@ -137,11 +142,10 @@ def _get_alpn_key_cert_from_der_value(domain, identifier, data):
     elif identifier.upper().startswith('IP:'):
         ips.append(identifier[3:])
     # Create private key
-    key = crypto.PKey()
-    key.generate_key(crypto.TYPE_RSA, 2048)
+    key = generate_private_key(public_exponent=65537, key_size=2048)
     # Create self-signed certificates
-    acme_extension = crypto.X509Extension(b"1.3.6.1.5.5.7.1.31", critical=True, value=der_value)
-    cert_challenge = gen_ss_cert(key, domains, ips, extensions=[acme_extension])
+    acme_extension = x509.UnrecognizedExtension(oid=x509.ObjectIdentifier("1.3.6.1.5.5.7.1.31"), value=der_value)
+    cert_challenge = gen_ss_cert(key, domains, ips, extensions=[(acme_extension, True)])
     return key, cert_challenge
 
 
@@ -153,15 +157,15 @@ def _find_line_regex(lines, regex):
     raise Exception('Cannot find line in input which matches "{0}"!'.format(regex))
 
 
-def _get_alpn_key_cert_from_pem_chain(domain, identifier, data):
+def _get_alpn_key_cert_from_pem_chain(domain, identifier, data) -> tuple[CertificateIssuerPrivateKeyTypes, x509.Certificate]:
     data = data.split(b'\n')
     # Extract challenge certificate
     cert_lines = data[_find_line_regex(data, b'-----BEGIN .*CERTIFICATE-----'):_find_line_regex(data, b'-----END .*CERTIFICATE-----') + 1]
-    cert_challenge = crypto.load_certificate(crypto.FILETYPE_PEM, b'\n'.join(cert_lines))
+    cert_challenge = x509.load_pem_x509_certificate(b'\n'.join(cert_lines))
     # Extract challenge private key
     key_lines = data[_find_line_regex(data, b'-----BEGIN .*PRIVATE KEY-----'):_find_line_regex(data, b'-----END .*PRIVATE KEY-----') + 1]
-    key = crypto.load_privatekey(crypto.FILETYPE_PEM, b'\n'.join(key_lines))
-    return key, cert_challenge
+    key = load_pem_private_key(b'\n'.join(key_lines), None)
+    return key, cert_challenge  # type: ignore
 
 
 @app.route('/tls-alpn/<string:domain>/<string:identifier>/der-value-b64', methods=['PUT'])
@@ -170,7 +174,7 @@ def tls_alpn_challenge_put_b64(domain, identifier):
     key, cert_challenge = _get_alpn_key_cert_from_der_value(domain, identifier, request.data)
     cert_normal = gen_ss_cert(key, [domain], [], [])
     # Start/modify TLS-ALPN-01 challenge server
-    tls_alpn_server.add(domain, key, cert_normal, cert_challenge)
+    tls_alpn_server.add(domain, crypto.PKey.from_cryptography_key(key), crypto.X509.from_cryptography(cert_normal), crypto.X509.from_cryptography(cert_challenge))
     tls_alpn_server.update()
     return 'ok'
 
@@ -181,7 +185,7 @@ def tls_alpn_challenge_put_pem(domain, identifier):
     key, cert_challenge = _get_alpn_key_cert_from_pem_chain(domain, identifier, request.data)
     cert_normal = gen_ss_cert(key, [domain], [], [])
     # Start/modify TLS-ALPN-01 challenge server
-    tls_alpn_server.add(domain, key, cert_normal, cert_challenge)
+    tls_alpn_server.add(domain, crypto.PKey.from_cryptography_key(key), crypto.X509.from_cryptography(cert_normal), crypto.X509.from_cryptography(cert_challenge))
     tls_alpn_server.update()
     return 'ok'
 
@@ -209,7 +213,7 @@ def get_http_challenge(filename):
         log('Retrieving HTTP challenge for unknown host {0}!'.format(host))
         return 'unknown host', 404
     if filename not in challenges[host]:
-        log('Retrieving unknown HTTP challenge {0} for host {0}!'.format(host, '/.well-known/acme-challenge/{0}'.format(filename)))
+        log('Retrieving unknown HTTP challenge {1} for host {0}!'.format(host, '/.well-known/acme-challenge/{0}'.format(filename)))
         return 'not found', 404
     log('Retrieving HTTP challenge {1} for host {0}'.format(host, '/.well-known/acme-challenge/{0}'.format(filename)))
     return challenges[host][filename]
